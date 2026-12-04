@@ -55,10 +55,12 @@ def forward_logits_grouped(
         raise ValueError("lora_names length must match batch size")
 
     out_logits: Optional[torch.Tensor] = None
+    # 输入 lora_names=["a", None, "a", "b"] -> groups={"a": [0, 2], None: [1], "b": [3]}
     groups = group_row_indices(lora_names)
 
     for adapter, rows in groups.items():
         # 取出本组的行,组成子 batch
+        # rows=[0, 2] -> row_idx=tensor([0, 2], device=cuda) -> sub_ids=input_ids[[0, 2]],形状 [2, seq]
         row_idx = torch.tensor(rows, device=input_ids.device, dtype=torch.long)
         sub_ids = input_ids.index_select(0, row_idx)
 
@@ -115,12 +117,12 @@ def forward_logits_rowwise_reference(
     pieces: List[torch.Tensor] = []
 
     for i in range(input_ids.shape[0]):
-        row_ids = input_ids[i: i + 1]
+        row_ids = input_ids[i : i + 1]
 
         if attention_mask is None:
             row_mask = None
         else:
-            row_mask = attention_mask[i: i + 1]
+            row_mask = attention_mask[i : i + 1]
 
         adapter = lora_names[i]
         if adapter is None:
@@ -161,7 +163,7 @@ def load_peft_multi_adapter(
     else:
         primary = first
 
-    model = PeftModel.from_pretrained(
+    model: PeftModel = PeftModel.from_pretrained(
         base_model,
         adapters[primary],
         adapter_name=primary,
@@ -171,6 +173,7 @@ def load_peft_multi_adapter(
     for name in names:
         if name == primary:
             continue
+        # * 对应实际应用的代码在上面使用set adapter来进行确认到底使用哪个
         model.load_adapter(adapters[name], adapter_name=name)
 
     return model
