@@ -3,6 +3,7 @@
 import torch
 
 from multi_lora.pool import LoRAMemoryPool
+from multi_lora.pool_thor import ThorLoRAMemoryPool
 from multi_lora.weights import AdapterWeights
 
 
@@ -87,3 +88,34 @@ def test_pool_clears_modules_missing_from_new_adapter():
     a_buf, b_buf = pool.get_module_buffers("mlp")
     assert torch.count_nonzero(a_buf[slot]) == 0
     assert torch.count_nonzero(b_buf[slot]) == 0
+
+
+def test_thor_pool_swap_only_updates_offsets():
+    """Thor 换槽复用同一共享 bank,新槽位读取目标 adapter 的原始权重。"""
+    pool = ThorLoRAMemoryPool(
+        max_loras_per_batch=2,
+        max_lora_rank=8,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+    )
+    store = {
+        "a": _fake_weights(),
+        "b": _fake_weights(),
+        "c": _fake_weights(),
+    }
+    expected_a, expected_b = store["c"].modules["layer"]
+    expected_a = expected_a.clone()
+    expected_b = expected_b.clone()
+    for weights in store.values():
+        pool.ensure_buffers(weights)
+    pool.finalize()
+    shared_bank = pool.get_module_buffers("layer")[0].bank
+
+    pool.prepare_lora_batch({"a", "b"}, weight_store=store)
+    pool.prepare_lora_batch({"c", None}, weight_store=store)
+    slot = pool.get_slot_id("c")
+    actual_a, actual_b = pool.get_slot_weights(slot, "layer")
+
+    assert pool.get_module_buffers("layer")[0].bank is shared_bank
+    assert torch.equal(actual_a, expected_a)
+    assert torch.equal(actual_b, expected_b)

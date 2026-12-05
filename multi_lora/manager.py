@@ -31,6 +31,7 @@ from multi_lora.model_utils import (
     has_lora_layers,
 )
 from multi_lora.pool import LoRAMemoryPool
+from multi_lora.pool_thor import ThorLoRAMemoryPool
 from multi_lora.registry import LoRARef, LoRARegistry, LoraName
 from multi_lora.weights import AdapterWeights, extract_adapter_weights
 
@@ -67,7 +68,12 @@ class MultiLoRAManager:
         self.registry = registry or LoRARegistry()
 
         device = next(model.parameters()).device
-        self.pool = LoRAMemoryPool(
+        pool_class = (
+            ThorLoRAMemoryPool
+            if lora_backend.lower().strip() == "thor"
+            else LoRAMemoryPool
+        )
+        self.pool = pool_class(
             max_loras_per_batch=max_loras_per_batch,
             max_lora_rank=max_lora_rank,
             device=device,
@@ -153,6 +159,8 @@ class MultiLoRAManager:
             lora_target_suffixes=self.lora_target_suffixes,
         )
         self._has_peft_layers = has_lora_layers(self.inference_model)
+        if isinstance(self.pool, ThorLoRAMemoryPool):
+            self.pool.finalize()
         #! 可能在模型包括了mlp 但是后缀是qkv的情况, 出现了true
         print("_has_peft_layers", self._has_peft_layers)
 

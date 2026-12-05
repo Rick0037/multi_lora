@@ -68,12 +68,22 @@ def cuda_mgr_pair(tmp_path_factory):
         max_lora_rank=16,
         lora_backend="triton",
     )
-    return torch_mgr, triton_mgr
+
+    base_thor = ToyLM().cuda()
+    base_thor.load_state_dict(base_sd)
+    thor_mgr = MultiLoRAManager.from_pretrained(
+        base_thor,
+        adapters,
+        max_loras_per_batch=3,
+        max_lora_rank=16,
+        lora_backend="thor",
+    )
+    return torch_mgr, triton_mgr, thor_mgr
 
 
 def test_triton_matches_torch_full_model(cuda_mgr_pair):
-    """Triton 与 Torch 后端整模型 forward 输出应在容差内一致。"""
-    torch_mgr, triton_mgr = cuda_mgr_pair
+    """Triton、Thor 与 Torch 后端整模型 forward 输出应在容差内一致。"""
+    torch_mgr, triton_mgr, thor_mgr = cuda_mgr_pair
     x = torch.randn(8, 64, device="cuda", dtype=torch_mgr.pool.dtype)
     pattern = ["a", None, "b", "a", None, "b", "a", "b"]
 
@@ -85,4 +95,22 @@ def test_triton_matches_torch_full_model(cuda_mgr_pair):
         x=x, lora_names=_ids(torch_mgr), seq_lens=[1] * len(pattern))
     y_tr = triton_mgr.forward_with_lora(
         x=x, lora_names=_ids(triton_mgr), seq_lens=[1] * len(pattern))
+    y_thor = thor_mgr.forward_with_lora(
+        x=x, lora_names=_ids(thor_mgr), seq_lens=[1] * len(pattern))
     assert torch.allclose(y_t, y_tr, rtol=1e-2, atol=1e-2)
+    assert torch.allclose(y_t, y_thor, rtol=1e-2, atol=1e-2)
+
+
+def test_thor_prefill_matches_torch(cuda_mgr_pair):
+    """Thor bank 直读的 GEMM 路径与 Torch prefill 对齐."""
+    torch_mgr, _, thor_mgr = cuda_mgr_pair
+    x = torch.randn(6, 3, 64, device="cuda", dtype=torch_mgr.pool.dtype)
+    pattern = ["a", None, "b", "a", "b", None]
+    seq_lens = [3] * len(pattern)
+    y_torch = torch_mgr.forward_with_lora(
+        x=x, lora_names=pattern, seq_lens=seq_lens
+    )
+    y_thor = thor_mgr.forward_with_lora(
+        x=x, lora_names=pattern, seq_lens=seq_lens
+    )
+    assert torch.allclose(y_torch, y_thor, rtol=1e-2, atol=1e-2)

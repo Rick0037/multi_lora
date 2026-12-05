@@ -5,13 +5,16 @@ from __future__ import annotations
 from multi_lora.backend.base import LoRABackend
 from multi_lora.backend.torch_backend import TorchLoRABackend
 from multi_lora.backend.triton_backend import TritonLoRABackend
+from multi_lora.backend.thor_backend import ThorLoRABackend
 
 
 def get_lora_backend(name: str) -> LoRABackend:
-    """根据 "torch" / "triton" 返回对应 LoRA 后端实例."""
+    """根据 "torch" / "triton" / "thor" 返回对应 LoRA 后端实例."""
     name = name.lower().strip()
     if name == "torch":
         return TorchLoRABackend()
     if name == "triton":
         return TritonLoRABackend()
-    raise ValueError(f"unknown lora backend: {name}; try torch | triton")
+    if name == "thor":
+        return ThorLoRABackend()
+    raise ValueError(f"unknown lora backend: {name}; try torch | triton | thor")
