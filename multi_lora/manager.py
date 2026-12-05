@@ -135,6 +135,9 @@ class MultiLoRAManager:
 
     def convert_to_lora_layers(self) -> None:
         """把目标 LoraLayer 换成 LinearWithLoRA(走 backend 的快路径)."""
+        # 例如 a 只训 qkvo、b 还训了 gate/up/down -> module_keys = {
+        #   "model.layers.0.self_attn.q_proj", "model.layers.0.self_attn.k_proj", ...}
+        # * 所有被lora过的linear 收集key
         module_keys: Set[str] = set()
 
         #! _weight_store 中全部替换也没事, 数值上是等价的, 后续证明

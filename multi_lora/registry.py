@@ -45,6 +45,7 @@ class LoRARegistry:
     def normalize_names(
         self, lora_names: Union[str, List[Optional[str]], None]
     ) -> Union[Optional[str], List[Optional[str]]]:
+        # * Union[Optional[str], List[Optional[str]]] 可以是一个str 或者一个list都可以
         """把名字整理成标准形式:空串 / None -> None(基座),其余查表校验."""
         # * 名字替换
         if lora_names is None:

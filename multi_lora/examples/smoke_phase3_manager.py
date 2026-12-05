@@ -64,15 +64,18 @@ def main() -> int:
     )
     id_a = "a"
     # 第一行用 adapter a,第二行 base(None)
+    # * 长度必须等于 batch 行数:[id_a, None] -> 第 0 行走 adapter a,第 1 行走基座
     lora_names = [id_a, None]
 
     enc = {k: v.to(next(mgr.model.parameters()).device) for k, v in enc.items()}
+    # * grouped 形状 [batch, seq, vocab];info.weight_indices 是每行实际分到的槽位号
     grouped, info = mgr.forward_logits_peft(
         input_ids=enc["input_ids"],
         attention_mask=enc["attention_mask"],
         lora_names=lora_names,
     )
     # 内部 id 就是 adapter 名,逐行参考直接用同一份 lora_names
+    # * 参考实现逐行单独 forward,不走多 LoRA 调度,只用来校验 grouped
     peft_keys = lora_names
     ref = forward_logits_rowwise_reference(
         mgr.model,

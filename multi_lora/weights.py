@@ -37,6 +37,7 @@ def extract_adapter_weights(model: PeftModel, adapter_name: str) -> AdapterWeigh
     """遍历模型里的 LoraLayer,取出指定 adapter 的 A/B(会切换当前 adapter)."""
     model.set_adapter(adapter_name)
 
+    # linear_key -> (A [rank, in], B [out, rank])
     modules: ModuleWeights = {}
     rank: Optional[int] = None
     scaling: Optional[float] = None
@@ -44,6 +45,8 @@ def extract_adapter_weights(model: PeftModel, adapter_name: str) -> AdapterWeigh
     for full_name, module in model.named_modules():
         if not isinstance(module, LoraLayer):
             continue
+        # lora_A 是 ModuleDict,key 为 adapter 名;该 adapter 没训这一层时 key 不存在,
+        # getattr 用 {} 兜底防止某些 LoraLayer 子类没有 lora_A 属性
         if adapter_name not in getattr(module, "lora_A", {}):
             continue
 
@@ -60,9 +63,11 @@ def extract_adapter_weights(model: PeftModel, adapter_name: str) -> AdapterWeigh
                 f"rank mismatch in adapter {adapter_name}: {rank} vs {module_rank}"
             )
 
+        # * key 形如 "model.layers.0.self_attn.q_proj"(剥掉 PEFT 的 base_model.model. 前缀)
         modules[normalize_module_key(full_name)] = (a, b)
 
     if not modules:
         raise ValueError(f"no LoRA weights found for adapter {adapter_name}")
     assert rank is not None and scaling is not None
+    #! 返回这个adapter的rank 以及 scale, 将所有的linear -> [lora_a, lora_b] 保持到这个中
     return AdapterWeights(rank=rank, scaling=scaling, modules=modules)
