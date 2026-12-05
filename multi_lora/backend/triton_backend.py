@@ -36,6 +36,7 @@ class TritonLoRABackend(LoRABackend):
         if not (x.is_cuda and _HAS_TRITON_KERNELS):
             return self._torch.run_lora_a_sgemm(x, weights)
         # * Triton 要求内存必须连续， 如果是切片或者索引可能不连续， 所以需要保险一下
+        # * 取常驻中间显存 [rows, max_rank] 当 A 阶段输出,避免每层新分配
         out = self.mid_buffer(x.shape[0], weights.shape[-2], x)
         return sgemm_lora_a_fwd(
             x.contiguous(),

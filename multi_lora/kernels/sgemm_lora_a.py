@@ -89,15 +89,13 @@ def _sgemm_lora_a_kernel(
     for k in range(0, tl.cdiv(K, BLOCK_K)):
         x_tile = tl.load(  # * tl loar 通过mask去， 取数据 并限制mask的范围
             x_ptrs,
-            mask=(s_offset[:, None] < seg_len) & (
-                k_offset[None, :] < K - k * BLOCK_K),
+            mask=(s_offset[:, None] < seg_len) & (k_offset[None, :] < K - k * BLOCK_K),
             other=0.0,
         )
         # 读出来的 w_tile 是 [rank, in_dim], 需要转置成 [in_dim, rank]
         w_tile_raw = tl.load(
             w_ptrs,
-            mask=(n_offset[:, None] < N) & (
-                k_offset[None, :] < K - k * BLOCK_K),
+            mask=(n_offset[:, None] < N) & (k_offset[None, :] < K - k * BLOCK_K),
             other=0.0,
         )
         w_tile = tl.trans(w_tile_raw)  # [rank, in_dim] -> [in_dim, rank]
@@ -108,8 +106,7 @@ def _sgemm_lora_a_kernel(
 
     partial_sum = partial_sum.to(x.dtype.element_ty)
     output_ptr = (output + seg_start * output_stride_0) + (
-        s_offset[:, None] * output_stride_0 +
-        n_offset[None, :] * output_stride_1
+        s_offset[:, None] * output_stride_0 + n_offset[None, :] * output_stride_1
     )
     output_mask = (s_offset[:, None] < seg_len) & (n_offset[None, :] < N)
     tl.store(output_ptr, partial_sum, mask=output_mask)
@@ -168,8 +165,10 @@ def _gemv_lora_a_kernel(
             other=0.0,
         )
         w_tile = tl.load(  # [BLOCK_N, BLOCK_K] = (rank, in_dim) 行主序
-            weights + w_index * w_stride_0
-            + n_offset[:, None] * w_stride_1 + kk[None, :] * w_stride_2,
+            weights
+            + w_index * w_stride_0
+            + n_offset[:, None] * w_stride_1
+            + kk[None, :] * w_stride_2,
             mask=(n_offset[:, None] < N) & (k_offset[None, :] < K - k * BLOCK_K),
             other=0.0,
         )
@@ -202,7 +201,9 @@ def sgemm_lora_a_fwd(
     assert len(weights.shape) == 3
 
     # x [M, K] * w [k, N], 但是本文中的weight转置了
-    M = x.shape[0]
+    # * x 是 [batch, seq, in] 展平后的 [batch*seq, in] -> M=batch*seq, K=in
+    # * weights=[槽位数, rank, in] -> N=rank, K=in;x 的最后一维必须等于 K
+    M = x.shape[0]  # * batch + seq_len 展平
     N = weights.shape[-2]
     K = weights.shape[-1]
     assert x.shape[-1] == K
@@ -214,8 +215,7 @@ def sgemm_lora_a_fwd(
     # ? 为什么输入都是拼接在一起的， grid的第二维还是batch size
     # ! 阅读punica的论文里面的kernel 实现
     grid = (
-        triton.cdiv(kernel_input_metadata.max_len, BLOCK_M) *
-        triton.cdiv(N, BLOCK_N),
+        triton.cdiv(kernel_input_metadata.max_len, BLOCK_M) * triton.cdiv(N, BLOCK_N),
         kernel_input_metadata.bs,
     )
 
@@ -223,6 +223,8 @@ def sgemm_lora_a_fwd(
 
     # T13/T14 dispatch:纯 decode(每段 1 token)走 GEMV,其余走 GEMM。
     # max_len 是 CPU 侧 int,分支稳定 → CUDA Graph capture 时选定,replay 不变。
+    # * max_len = max(seg_lens):decode seg_lens=[1,1,1] -> max_len=1 走 GEMV;
+    # * prefill seg_lens=[13,13,22] -> max_len=22 走 SGEMM
     if kernel_input_metadata.max_len == 1:
         # BLOCK_N=16:N 只有 max_lora_rank(64),按 64 切只有一个 block,
         # 每次 launch 仅 bs 个 program,128 个 SM 用不满。切 4 块 → 4*bs 个,
@@ -272,3 +274,23 @@ def sgemm_lora_a_fwd(
         BLOCK_K,
     )
     return output
+
+
+# * A 阶段试过 split-K(K 拆成 2/4/8 段分给多个 program,fp32 部分和再归约),无收益,已移除。
+# * 下面是实测(L20,bf16,speedup = 现有实现 / split-K):
+# * workload                   base_ms    sk2_ms  speedup    sk4_ms  speedup    sk8_ms  speedup
+# * toy_decode_bs8_r8           0.0044    0.0089    0.49x    0.0077    0.57x    0.0084    0.52x
+# * toy_decode_bs64_r8          0.0047    0.0078    0.60x    0.0084    0.55x    0.0095    0.49x
+# * decode_bs1_r64              0.0092    0.0097    0.95x    0.0085    1.08x    0.0092    1.00x
+# * decode_bs8_r64              0.0116    0.0125    0.93x    0.0117    0.99x    0.0110    1.05x
+# * decode_bs64_r64             0.0362    0.0409    0.88x    0.0428    0.85x    0.0442    0.82x
+# * decode_bs8_r16              0.0093    0.0104    0.89x    0.0089    1.04x    0.0093    0.99x
+# * decode_bs8_r8               0.0087    0.0095    0.91x    0.0090    0.96x    0.0088    0.98x
+# * prefill_bs1_s512_r64        0.0136    0.0168    0.81x    0.0186    0.73x    0.0185    0.74x
+# * prefill_bs4_s128_r64        0.0130    0.0183    0.71x    0.0204    0.64x    0.0195    0.67x
+# * prefill_bs8_s13_r64         0.0121    0.0124    0.98x    0.0119    1.01x    0.0123    0.98x
+# * prefill_bs8_s13_r16         0.0091    0.0109    0.83x    0.0098    0.92x    0.0101    0.90x
+# * 最好只有 1.08x;prefill 大 token 数掉到 0.64x。原因是多一次 fp32 归约 kernel 加
+# * partials 清零,而 A 阶段输出只有 [rows, rank],K 循环仅 10 次,归约成本吃掉并行收益。
+# * 另一变体 BLOCK_N 覆盖整个 rank(x tile 只读一遍)同样无收益:prefill 0.80x~1.00x,
+# * 只有 rank 8/16 的 decode 快约 12%。所以 BLOCK_N=16 的 N 维切分保留。

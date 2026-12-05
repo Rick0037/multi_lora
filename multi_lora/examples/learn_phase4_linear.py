@@ -61,8 +61,10 @@ def main() -> int:
     )
     enc = {k: v.to(next(mgr.model.parameters()).device) for k, v in enc.items()}
 
-    # 4 行:第 0/3 行走 a,第 1 行走基座,第 2 行走 b
+    # lora_names[i] 表示第 i 行用哪个 adapter,None 表示这一行不加 LoRA
+    # ["a", None, "b", "a"]:第 0 行用 a,第 1 行不加,第 2 行用 b,第 3 行用 a
     lora_names = ["a", None, "b", "a"]
+    # 每行的 token 数,prefill 4 行等长 -> [S, S, S, S];decode 时是 [1, 1, 1, 1]
     seq_lens = [enc["input_ids"].shape[1]] * len(lora_names)
 
     output = mgr.forward_with_lora(

@@ -155,6 +155,7 @@ class _GpuBuffers:
             )
 
     def write_many(self, pairs) -> None:
+        # pairs -> <槽位号, AdapterWeights>
         """把一批 adapter 装进各自槽位(T18:整块 pinned bank 一次 H2D)。
 
         版本账(k64swap32,每步 32 个 adapter):

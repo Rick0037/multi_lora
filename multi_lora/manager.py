@@ -203,6 +203,7 @@ class MultiLoRAManager:
         capture 的 grid 对不上)。
         常驻张量装得下就不新建,地址跨 step 不变(CUDA Graph 依赖这点)。
         """
+        # * 相邻同名行合并成一段:["a","a","b"] + [4,4,4] -> (["a","b"], [8,4])
         group_names, group_lens = group_rows(lora_names, seq_lens)
         batch_info = self.prepare_lora_batch(group_names)
         self._resident_meta = write_kernel_input_metadata(
@@ -231,6 +232,7 @@ class MultiLoRAManager:
             # (base_layer): Linear(in_features=2560, out_features=4096, bias=False)
             # )
             #! pool中是[weight_key][max_pre_batch, x, x], 这里在基座模型的索引下面是藏数据
+            # * 只是把 pool 的 A[key]/B[key] 引用交给 wrapper,不拷贝;scatter 原地写,wrapper 读到的是最新
             a_buf, b_buf = self.pool.get_module_buffers(module_key)
             #! b_buf.shape -> [max_pre_batch, x, x],
             wrapper.set_lora_info(self._lora_backend, a_buf, b_buf)
