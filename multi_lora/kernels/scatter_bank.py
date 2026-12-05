@@ -65,6 +65,7 @@ def _scatter_stage_kernel(
         tl.store(b_dst + slot * b_sstride + row * b_rstride + col, v, mask=b_mask)
 
 
+# 例:slots=[5,17] 时,stage[0]/stage[1] 的各 module A/B 分别写入池的 slot 5/17
 def scatter_stage(stage, slots, tables, total, h, rank, BLOCK=8192):
     """一个 (rank 组, chunk) 的散布。tables 来自 _RankPlan.build_tables。
 
